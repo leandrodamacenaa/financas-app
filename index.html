@@ -894,9 +894,14 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
     <!-- ================= CARTÕES ================= -->
     <section class="view" id="view-cards">
       <div class="section-title">
-        <div><h2>Cartões de crédito</h2><div class="sub">Nubank, PicPay, Neon e Mercado Pago</div></div>
+        <div><h2>Cartões de crédito</h2><div class="sub">Nubank, PicPay e Mercado Pago</div></div>
       </div>
       <div class="cc-grid" id="ccGridFull"></div>
+
+      <div class="section-title">
+        <div><h2>Contas e dinheiro</h2><div class="sub">Caixa, Neon e dinheiro em espécie — só saldo, sem cartão de crédito</div></div>
+      </div>
+      <div class="cc-grid" id="cashGrid"></div>
 
       <div class="section-title">
         <div><h2>Faturas por cartão</h2><div class="sub">O que compõe a fatura de cada cartão, com base nas suas movimentações em crédito</div></div>
@@ -921,7 +926,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
     <!-- ================= RESERVAS ================= -->
     <section class="view" id="view-reserves">
       <div class="section-title">
-        <div><h2>Reservas / Caixinhas</h2><div class="sub">Nubank e Neon</div></div>
+        <div><h2>Reservas / Caixinhas</h2><div class="sub">Nubank</div></div>
         <button class="btn btn-primary" id="btnAddReserve">+ Nova movimentação de reserva</button>
       </div>
       <div class="kpi-grid" id="reserveKpi" style="grid-template-columns:repeat(4,1fr); margin-bottom:20px;"></div>
@@ -1017,9 +1022,11 @@ const STORAGE_KEY = 'findash_v3';
 
 const CATEGORIES = ['Alimentação','Transporte','Saúde','Faculdade','Tecnologia','Lazer','Assinaturas','Moradia','Vestuário','Financeiro','Poupança','Reembolsável','Outros'];
 const PAYMENT_METHODS = ['Pix','Débito','Crédito','Transferência','Dinheiro'];
-const ACCOUNTS = ['Nubank','PicPay','Mercado Pago'];
 const CARD_NAMES = ['Nubank','PicPay','Mercado Pago'];
-const CARD_COLORS = {'Nubank':'#9b6bff','PicPay':'#2be08a','Mercado Pago':'#ffb84d'};
+// contas sem cartão de crédito: só têm saldo (não têm fatura, limite nem parcelamento)
+const CASH_ACCOUNTS = ['Caixa','Neon','Dinheiro'];
+const ACCOUNTS = [...CARD_NAMES, ...CASH_ACCOUNTS];
+const CARD_COLORS = {'Nubank':'#9b6bff','PicPay':'#2be08a','Mercado Pago':'#ffb84d','Caixa':'#4da3ff','Neon':'#22d3ee','Dinheiro':'#a3e635'};
 const CARD_ICONS = {
   'Nubank':'<svg viewBox="0 0 24 24" fill="none"><path d="M6 4c6 0 5 6 9 6s3-6 3-6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M6 20c6 0 5-6 9-6s3 6 3 6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>',
   'PicPay':'<svg viewBox="0 0 24 24" fill="none"><rect x="3" y="6" width="18" height="13" rx="3" stroke="currentColor" stroke-width="2.2"/><path d="M3 10h18" stroke="currentColor" stroke-width="2.2"/><circle cx="17" cy="14.2" r="1.4" fill="currentColor"/></svg>',
@@ -1163,8 +1170,8 @@ function emptyData(){
     {name:'Mercado Pago', limit:0, closingDay:1, dueDay:10, currentInvoice:0, nextInvoiceBaseline:0, invoiceBaselineDate:todayISO()},
   ];
   const todayStr = todayISO();
-  const accountBalances = {'Nubank':0, 'PicPay':0, 'Mercado Pago':0};
-  const accountBalancesAsOf = {'Nubank':todayStr, 'PicPay':todayStr, 'Mercado Pago':todayStr};
+  const accountBalances = Object.fromEntries(ACCOUNTS.map(n=>[n,0]));
+  const accountBalancesAsOf = Object.fromEntries(ACCOUNTS.map(n=>[n,todayStr]));
   return {
     movements:[], events:[], cards, installments:[], reserves:[],
     accountBalances, accountBalancesAsOf, fixedExpenses:[], budgets:{}, savingsGoals:[],
@@ -1570,7 +1577,12 @@ function migrateBaselines(){
   DB.accountBalances = DB.accountBalances || {};
   DB.accountBalancesAsOf = DB.accountBalancesAsOf || {};
   DB.baselineExcludedIds = DB.baselineExcludedIds || [];
-  ['Nubank','PicPay','Mercado Pago'].forEach(name=>{
+  CASH_ACCOUNTS.forEach(name=>{
+    // conta que acabou de passar a existir no app: começa em R$ 0, sem puxar
+    // movimentações antigas que tenham ficado com esse nome.
+    if(!DB.accountBalancesAsOf[name]) resetAccountBaseline(name);
+  });
+  ACCOUNTS.forEach(name=>{
     if(!DB.accountBalancesAsOf[name]){ DB.accountBalancesAsOf[name] = todayISO(); changed = true; }
     if(DB.accountBalances[name] === undefined){ DB.accountBalances[name] = 0; changed = true; }
   });
@@ -1603,12 +1615,9 @@ function migrateBaselines(){
     }
   });
   if(!DB.neonRemoved){
-    // remove o cartão Neon de tudo (a pedido do usuário) — mantém o histórico de
-    // movimentações antigas intacto, só para de aparecer como opção pra coisas novas.
+    // remove só o CARTÃO Neon (a pedido do usuário) — a conta Neon continua existindo.
     DB.cards = DB.cards.filter(c=>c.name!=='Neon');
-    if(DB.accountBalances) delete DB.accountBalances['Neon'];
-    if(DB.accountBalancesAsOf) delete DB.accountBalancesAsOf['Neon'];
-    DB.fixedExpenses = (DB.fixedExpenses||[]).filter(f=>f.account!=='Neon');
+    DB.fixedExpenses = (DB.fixedExpenses||[]).filter(f=>!(f.account==='Neon' && f.paymentMethod==='Crédito'));
     DB.neonRemoved = true;
     changed = true;
   }
@@ -1710,8 +1719,7 @@ function getAccountBalance(name){
   return Math.round((baseline + delta)*100)/100;
 }
 function totalAccountBalances(){
-  const names = ['Nubank','PicPay','Mercado Pago'];
-  return names.reduce((s,n)=>s+getAccountBalance(n), 0);
+  return Math.round(ACCOUNTS.reduce((s,n)=>s+getAccountBalance(n), 0)*100)/100;
 }
 function getInvoiceCycle(dateStr, closingDay){
   // Devolve "AAAA-MM" do mês em que essa fatura fecha, considerando o dia de fechamento do cartão.
@@ -1891,7 +1899,9 @@ function renderRecentMovList(){
         <div style="font-size:11px; color:var(--text-dim);">${fmtDate(m.date)} · ${m.account}</div>
       </div>
       <div style="font-size:12.5px; font-weight:700; color:${m.type==='receita'?'var(--green)':'var(--red)'};">${m.type==='receita'?'+':'-'}${fmtBRL(m.amount)}</div>
+      <button class="icon-btn" data-edit-recent="${m.id}" title="Editar" aria-label="Editar ${m.description}">${ICONS.edit}</button>
     </div>`).join('');
+  el.querySelectorAll('[data-edit-recent]').forEach(b=>b.addEventListener('click', ()=>openMovModal(b.dataset.editRecent)));
 }
 
 function renderDashSidePanel(){
@@ -1976,7 +1986,7 @@ function renderHeroStats(){
     <div class="hero-card balance">
       <div class="hero-label"><span class="hero-icon">${ICONS.reserves}</span>Saldo total (contas)</div>
       <div class="hero-value" id="heroSaldoTotal">${fmtBRL(0)}</div>
-      <div class="hero-sub">Somando Nubank, PicPay, Neon e Mercado Pago — sem contar as reservas/caixinhas</div>
+      <div class="hero-sub">Somando ${ACCOUNTS.slice(0,-1).join(', ')} e ${ACCOUNTS[ACCOUNTS.length-1]} — sem contar as reservas/caixinhas</div>
     </div>
     <div class="hero-card spent">
       <div class="hero-label"><span class="hero-icon">${ICONS.down}</span>Esse mês</div>
@@ -2139,9 +2149,60 @@ function creditCardCompactHTML(c){
   </div>`;
 }
 
+function cashAccountHTML(name){
+  return `
+  <div class="credit-card">
+    <div class="cc-name">${cardIconBadge(name,26)}<b>${name}</b></div>
+    <div class="cc-label">${name==='Dinheiro' ? 'EM ESPÉCIE' : 'SALDO DA CONTA'}</div>
+    <div class="cc-value-md">${fmtBRL(getAccountBalance(name))}</div>
+    <div class="cc-actions"><button class="icon-btn" data-edit-cash="${name}" aria-label="Corrigir saldo de ${name}">${ICONS.edit}</button></div>
+  </div>`;
+}
+
+function openCashAccountModal(name){
+  const saldoAtual = getAccountBalance(name);
+  openModal(`
+    <div class="modal-head"><h3>Editar ${name}</h3><button id="modalClose">&times;</button></div>
+    <div class="form-grid">
+      <div class="field full"><label>Saldo agora (R$)</label><input type="number" step="0.01" id="f_saldo" value="${saldoAtual}"></div>
+    </div>
+    <p style="font-size:11.5px; color:var(--text-dim); margin-top:4px;">
+      O saldo é calculado sozinho a partir das suas Movimentações. Só mexa aqui pra <b>corrigir</b> e bater com o valor real.
+    </p>
+    <div class="modal-actions">
+      <button class="btn" id="modalCancel">Cancelar</button>
+      <button class="btn btn-primary" id="modalSave">Salvar</button>
+    </div>
+  `);
+  document.getElementById('modalSave').addEventListener('click', ()=>{
+    const novo = parseFloat(document.getElementById('f_saldo').value);
+    if(isNaN(novo)){ showToast('Preencha o saldo.'); return; }
+    if(Math.abs(novo-saldoAtual)>=0.01){
+      DB.accountBalances[name] = novo;
+      DB.accountBalancesAsOf[name] = todayISO();
+      resetAccountBaseline(name);
+    }
+    saveDB(DB); closeModal(); renderAll(); showToast('Saldo atualizado.');
+  });
+}
+
+function blockCreditWithoutCard(account, paymentMethod){
+  // sem isso, uma compra no "Crédito" da Caixa/Neon/Dinheiro sumiria: não entra em
+  // fatura nenhuma e também não desconta do saldo.
+  if(paymentMethod==='Crédito' && !CARD_NAMES.includes(account)){
+    showToast(`${account} não tem cartão de crédito no app. Escolha outra forma de pagamento.`);
+    return true;
+  }
+  return false;
+}
+
 function renderCardsCentral(){
   document.getElementById('ccGrid').innerHTML = DB.cards.map(c=>creditCardBarHTML(c)).join('');
   document.getElementById('ccGridFull').innerHTML = DB.cards.map(c=>creditCardHTML(c,true)).join('');
+  document.getElementById('cashGrid').innerHTML = CASH_ACCOUNTS.map(cashAccountHTML).join('');
+  document.querySelectorAll('[data-edit-cash]').forEach(btn=>{
+    btn.addEventListener('click', ()=> openCashAccountModal(btn.dataset.editCash));
+  });
   document.querySelectorAll('[data-edit-card]').forEach(btn=>{
     btn.addEventListener('click', ()=> openCardModal(btn.dataset.editCard));
   });
@@ -3021,6 +3082,7 @@ function openMovModal(id){
     const description = document.getElementById('f_desc').value;
     const account = document.getElementById('f_account').value;
     const paymentMethod = document.getElementById('f_pay').value;
+    if(type==='despesa' && blockCreditWithoutCard(account, paymentMethod)) return;
 
     const modeEl = document.getElementById('f_installment_mode');
     const isParcelado = !editing && modeEl && modeEl.value === 'parcelado';
@@ -3582,11 +3644,13 @@ function renderFixedExpensesView(){
       <td><div class="row-actions">
         <button class="btn btn-sm" data-launch-fixed="${f.id}" ${jaLancado?'disabled style="opacity:.4; cursor:not-allowed;"':''}>${jaLancado?'Já lançado':'Lançar esse mês'}</button>
         <button class="btn btn-sm" data-toggle-fixed="${f.id}">${f.active?'Pausar':'Ativar'}</button>
+        <button class="icon-btn" data-edit-fixed="${f.id}" title="Editar" aria-label="Editar ${f.name}">${ICONS.edit}</button>
         <button class="icon-btn" data-del-fixed="${f.id}">${ICONS.trash}</button>
       </div></td>
     </tr>`;
   }).join('');
 
+  tbody.querySelectorAll('[data-edit-fixed]').forEach(b=>b.addEventListener('click', ()=>openFixedExpenseModal(b.dataset.editFixed)));
   tbody.querySelectorAll('[data-toggle-fixed]').forEach(b=>b.addEventListener('click', ()=>{
     const f = (DB.fixedExpenses||[]).find(x=>x.id===b.dataset.toggleFixed);
     if(!f) return;
@@ -3644,8 +3708,23 @@ function openFixedExpenseModal(id){
       account: document.getElementById('f_account').value, paymentMethod: document.getElementById('f_pay').value,
       active: document.getElementById('f_active').value === 'sim'
     };
+    if(blockCreditWithoutCard(payload.account, payload.paymentMethod)) return;
     DB.fixedExpenses = DB.fixedExpenses || [];
-    if(editing){ Object.assign(editing, payload); }
+    if(editing){
+      Object.assign(editing, payload);
+      // o que já foi lançado deste mês em diante não muda sozinho: pergunta se corrige junto
+      const launched = DB.movements.filter(m=>m.fixedExpenseId===editing.id && m.competencia>=currentCompetencia());
+      const fixedDate = m=>{
+        const [y,mo] = m.date.split('-').map(Number);
+        const day = Math.min(payload.billingDay, new Date(y, mo, 0).getDate());
+        return `${m.date.slice(0,7)}-${String(day).padStart(2,'0')}`;
+      };
+      const outdated = launched.filter(m=>m.description!==name || m.category!==payload.category || Number(m.amount)!==amount
+        || m.account!==payload.account || m.paymentMethod!==payload.paymentMethod || m.date!==fixedDate(m));
+      if(outdated.length && confirm(`Corrigir também o que já foi lançado (${outdated.map(m=>fmtDate(m.date)).join(', ')})?\n\nOK: corrige junto.\nCancelar: muda só os próximos meses.`)){
+        outdated.forEach(m=>Object.assign(m, {description:name, category:payload.category, amount, account:payload.account, paymentMethod:payload.paymentMethod, date:fixedDate(m)}));
+      }
+    }
     else{ DB.fixedExpenses.push({id:uid(), ...payload}); }
     saveDB(DB); closeModal(); renderAll(); showToast('Gasto fixo salvo.');
   });
