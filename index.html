@@ -93,7 +93,7 @@ button{cursor:pointer; border:none; background:none; color:inherit;}
   padding:14px; display:flex; flex-direction:column; gap:8px;
 }
 .side-block h4{font-size:11px; text-transform:uppercase; letter-spacing:.06em; color:var(--text-dimmer); font-weight:600;}
-.best-card{display:flex; align-items:center; justify-content:space-between;}
+.best-card{display:flex; flex-direction:column; gap:3px;}
 .best-card b{font-size:14px;}
 .best-card small{color:var(--green); font-size:12px; font-weight:600;}
 
@@ -225,6 +225,18 @@ button{cursor:pointer; border:none; background:none; color:inherit;}
 .kpi-icon.red{background:rgba(255,93,122,0.12); color:var(--red);}
 .kpi-icon.amber{background:rgba(255,184,77,0.12); color:var(--amber);}
 .kpi-icon.blue{background:rgba(90,200,250,0.12); color:var(--blue);}
+#kpiMain{grid-template-columns:repeat(4,1fr);}
+#kpiMain .kpi-card{justify-content:flex-start; gap:12px;}
+
+.kpi-card.wide{grid-column:span 2;}
+.kpi-card.clickable{cursor:pointer;}
+.kpi-sub{font-size:11.5px; color:var(--text-dim); margin-top:5px; line-height:1.35;}
+.kpi-limits{display:flex; flex-direction:column; gap:9px; margin-top:10px;}
+.kpi-limits .row{display:grid; grid-template-columns:92px 1fr auto; align-items:center; gap:10px; font-size:12.5px;}
+.kpi-limits .bar{height:6px; border-radius:4px; background:rgba(255,255,255,0.08); overflow:hidden;}
+.kpi-limits .bar span{display:block; height:100%; border-radius:4px;}
+@media(max-width:1100px){#kpiMain{grid-template-columns:repeat(2,1fr) !important;}}
+@media(max-width:480px){#kpiMain .kpi-value{font-size:17px;} #kpiMain .kpi-card{padding:13px;}}
 .kpi-title{font-size:12px; color:var(--text-dim); font-weight:500;}
 .kpi-value{font-size:21px; font-weight:800; margin-top:10px; letter-spacing:-.02em;}
 .kpi-badge{font-size:10.5px; font-weight:700; padding:3px 8px; border-radius:20px;}
@@ -731,6 +743,7 @@ tbody tr:hover{background:rgba(255,255,255,0.02);}
       </div>
 
       <div class="section-title"><div><h2>Análises</h2><div class="sub">Receitas, despesas e categorias — clique numa categoria pra ver o detalhe</div></div></div>
+      <div id="analisesEmpty" class="chart-card" style="display:none; margin-bottom:16px; font-size:13px; color:var(--text-dim);">Os gráficos aparecem aqui assim que você lançar os primeiros gastos.</div>
       <div id="filtersSlotAnalises" style="margin-bottom:16px;"></div>
       <div class="charts-grid">
         <div class="chart-card">
@@ -1437,13 +1450,116 @@ function cardTotals(){
   const totalAvail = DB.cards.reduce((s,c)=>s+getAvailableLimit(c),0);
   return {totalCurrent, totalNext, totalLimit, totalAvail};
 }
+function monthEnd(ym){
+  const [y,m] = ym.split('-').map(Number);
+  return `${ym}-${String(new Date(y, m, 0).getDate()).padStart(2,'0')}`;
+}
+function dayInMonth(ym, day){
+  return `${ym}-${String(Math.min(Number(day), Number(monthEnd(ym).slice(8)))).padStart(2,'0')}`;
+}
+function invoiceDueDate(c, cycle){
+  // vence no mesmo mês em que fecha; se o vencimento vem antes do fechamento, é no mês seguinte
+  return dayInMonth(Number(c.dueDay) > Number(c.closingDay) ? cycle : nextCompetencia(cycle), c.dueDay);
+}
+function daysFromToday(iso){
+  const at = d=>{ const [y,m,day] = d.split('-').map(Number); return Date.UTC(y, m-1, day); };
+  return Math.round((at(iso) - at(todayISO()))/86400000);
+}
 function bestCard(){
-  let best = null;
-  DB.cards.forEach(c=>{
-    const avail = getAvailableLimit(c);
-    if(!best || avail > best.avail) best = {name:c.name, avail};
+  // o melhor pra comprar hoje é o que demora mais pra vencer, entre os que têm folga
+  // (pelo menos 10% do limite livre); se nenhum tiver folga, o que tiver mais limite.
+  const list = DB.cards.map(c=>({name:c.name, avail:getAvailableLimit(c), limit:Number(c.limit)||0,
+    due:invoiceDueDate(c, getInvoiceCycle(todayISO(), c.closingDay))}));
+  const ok = list.filter(c=>c.avail>0 && c.avail >= c.limit*0.1);
+  if(ok.length) return ok.sort((a,b)=>b.due.localeCompare(a.due) || b.avail-a.avail)[0];
+  return list.sort((a,b)=>b.avail-a.avail)[0] || null;
+}
+function payablePlan(){
+  // Tudo que precisa ser pago até o fim do mês em que vence a próxima fatura.
+  const today = todayISO();
+  const cards = DB.cards.map(c=>{
+    const {lastClosedCycle, openCycle} = getCardCycles(c.closingDay);
+    return {c, openCycle, closed:getComputedInvoice(c), open:getComputedNextInvoice(c),
+      closedDue:invoiceDueDate(c, lastClosedCycle), openDue:invoiceDueDate(c, openCycle)};
   });
-  return best;
+  const thisMonth = today.slice(0,7);
+  const dueMonths = [...cards.filter(x=>x.closed>0).map(x=>x.closedDue.slice(0,7)), ...cards.filter(x=>x.open>0).map(x=>x.openDue.slice(0,7))];
+  let month = dueMonths.length ? dueMonths.sort()[0] : thisMonth;
+  if(month < thisMonth) month = thisMonth;
+  const items = [];
+
+  // gastos fixos que ainda vão acontecer até lá
+  const fixed = [];
+  (DB.fixedExpenses||[]).filter(f=>f.active).forEach(f=>{
+    for(let ym=thisMonth; ym<=month; ym=nextCompetencia(ym)){
+      const date = dayInMonth(ym, f.billingDay);
+      if(ym < (f.autoLaunchFrom||ym) || date <= today) continue;
+      if(DB.movements.some(m=>m.fixedExpenseId===f.id && m.competencia===ym)) continue;
+      fixed.push({f, date});
+    }
+  });
+  cards.forEach(x=>{
+    if(x.closed>0) items.push({name:`Fatura ${x.c.name}`, value:x.closed, date:x.closedDue, card:x.c.name});
+    if(x.openDue.slice(0,7) > month) return;
+    const extra = fixed.filter(({f,date})=>f.account===x.c.name && f.paymentMethod==='Crédito' && getInvoiceCycle(date, x.c.closingDay)===x.openCycle);
+    const extraSum = extra.reduce((s,{f})=>s+Number(f.amount),0);
+    if(x.open+extraSum>0) items.push({name:`Fatura ${x.c.name}`, value:x.open+extraSum, date:x.openDue, card:x.c.name,
+      note: extra.length ? `aberta, já com ${extra.map(({f})=>f.name).join(' e ')}` : 'aberta'});
+  });
+  fixed.filter(({f})=>f.paymentMethod!=='Crédito').forEach(({f,date})=>items.push({name:f.name, value:Number(f.amount), date, category:f.category}));
+  DB.movements.filter(m=>m.type==='despesa' && m.paymentMethod!=='Crédito' && m.date>today && m.date.slice(0,7)<=month
+      && !((DB.accountExcludedIds||{})[m.account]||[]).includes(m.id))
+    .forEach(m=>items.push({name:m.description, value:Number(m.amount), date:m.date, category:m.category}));
+  items.sort((a,b)=>a.date.localeCompare(b.date));
+
+  const total = Math.round(items.reduce((s,i)=>s+i.value,0)*100)/100;
+  const left = Math.round((totalAccountBalances()-total)*100)/100;
+  const days = Math.max(1, daysFromToday(monthEnd(month))+1);
+  const laterInvoices = cards.filter(x=>x.openDue.slice(0,7)>month).reduce((s,x)=>s+x.open,0);
+  return {laterInvoices, month, monthName:MONTH_NAMES_FULL[Number(month.slice(5))-1].toLowerCase(), items, total, left, days, perDay:Math.max(0, left)/days};
+}
+function installmentsDueIn(month){
+  // parcelas que caem nas faturas que VENCEM nesse mês (já lançadas ou ainda por lançar)
+  let total = 0, refundable = 0, count = 0;
+  (DB.installments||[]).forEach(i=>{
+    const c = DB.cards.find(x=>x.name===i.card);
+    if(!c) return;
+    const cycleOf = d=>invoiceDueDate(c, getInvoiceCycle(d, c.closingDay)).slice(0,7);
+    const launched = DB.movements.find(m=>m.installmentId===i.id && cycleOf(m.date)===month);
+    let value = launched ? Number(launched.amount) : 0;
+    if(!launched){
+      const {openCycle} = getCardCycles(c.closingDay);
+      const info = installmentLaunchInfo(i);
+      let pos = info.canLaunch ? 1 : 0;
+      let cycle = info.canLaunch ? openCycle : nextCompetencia(openCycle);
+      if(!pos) pos = 1;
+      while(cycle < (i.autoLaunchFrom||cycle)) cycle = nextCompetencia(cycle);
+      while(invoiceDueDate(c, cycle).slice(0,7) < month){ cycle = nextCompetencia(cycle); pos++; }
+      if(invoiceDueDate(c, cycle).slice(0,7)===month && pos<=Number(i.remainingInstallments)) value = Number(i.installmentValue);
+    }
+    if(value>0){ total += value; count++; if(i.category==='Reembolsável') refundable += value; }
+  });
+  return {total:Math.round(total*100)/100, refundable, count};
+}
+function whenLabel(iso){
+  const d = daysFromToday(iso);
+  return d<0 ? `venceu há ${-d} dia${d===-1?'':'s'}` : d===0 ? 'hoje' : d===1 ? 'amanhã' : `em ${d} dias`;
+}
+function openPayableModal(){
+  const p = payablePlan();
+  const saldo = totalAccountBalances();
+  const row = (l,v,style='')=>`<div style="display:flex; justify-content:space-between; gap:12px; ${style}"><span>${l}</span><b style="white-space:nowrap;">${v}</b></div>`;
+  openModal(`
+    <div class="modal-head"><h3>A pagar em ${p.monthName}</h3><button id="modalClose">&times;</button></div>
+    <div style="font-size:13px; display:flex; flex-direction:column; gap:10px;">
+      ${p.items.map(i=>row(`${i.name}<div style="font-size:11.5px; color:var(--text-dim);">${fmtDate(i.date)}${i.note?' · '+i.note:''}</div>`, fmtBRL(i.value))).join('') || 'Nada a pagar por enquanto.'}
+      <div class="cc-divider"></div>
+      ${row('Total a pagar', fmtBRL(p.total))}
+      ${row('Dinheiro em conta hoje', fmtBRL(saldo))}
+      ${row(p.left<0?'Falta':'Sobra', fmtBRL(Math.abs(p.left)), `font-size:15px; color:${p.left<0?'var(--red)':'var(--green)'};`)}
+    </div>
+    <div class="modal-actions"><button class="btn btn-primary" id="modalCancel">Fechar</button></div>
+  `);
 }
 function reservesTotals(){
   const byInst = {};
@@ -1469,30 +1585,14 @@ function fixedExpensesTotals(){
   const monthlyTotal = active.reduce((s,f)=>s+Number(f.amount),0);
   return {list, active, monthlyTotal};
 }
-function pendingCommitments(){
-  // Só o que AINDA não virou movimentação: o que já foi lançado já está descontado
-  // no saldo da conta ou na fatura do cartão, então não pode ser descontado de novo.
-  const comp = currentCompetencia();
-  const fixed = (DB.fixedExpenses||[])
-    .filter(f=>f.active && (f.autoLaunchFrom||comp)<=comp && !DB.movements.some(m=>m.fixedExpenseId===f.id && m.competencia===comp))
-    .reduce((s,f)=>s+Number(f.amount),0);
-  const installments = (DB.installments||[])
+function getDisponivelReal(){
+  // mesma conta do quadro "A pagar", mais as faturas que já estão abertas pro mês seguinte
+  // e as parcelas deste ciclo que ainda não foram lançadas.
+  const plan = payablePlan();
+  const pendingInst = (DB.installments||[])
     .filter(i=>Number(i.remainingInstallments)>0 && installmentLaunchInfo(i).canLaunch)
     .reduce((s,i)=>s+Number(i.installmentValue),0);
-  return fixed + installments;
-}
-function scheduledExpenses(){
-  // despesas já lançadas com data futura (ex: aluguel do dia 5): ainda não saíram do saldo,
-  // mas o dinheiro já está comprometido.
-  const today = todayISO();
-  return DB.movements
-    .filter(m=>m.type==='despesa' && m.paymentMethod!=='Crédito' && m.date>today && ACCOUNTS.includes(m.account)
-      && !((DB.accountExcludedIds||{})[m.account]||[]).includes(m.id))
-    .reduce((s,m)=>s+Number(m.amount),0);
-}
-function getDisponivelReal(){
-  const t = cardTotals();
-  return Math.round((totalAccountBalances() + reservesTotals().total - t.totalCurrent - t.totalNext - pendingCommitments() - scheduledExpenses())*100)/100;
+  return Math.round((totalAccountBalances() + reservesTotals().total - plan.total - plan.laterInvoices - pendingInst)*100)/100;
 }
 function eventsTotals(){
   const total = DB.events.length;
@@ -1827,16 +1927,17 @@ function sparklineSVG(values, color){
   </svg>`;
 }
 
-function kpiCard({icon,color,title,value,delta,deltaUp,spark,sparkColor}){
+function kpiCard({icon,color,title,value,delta,deltaUp,spark,sparkColor,sub,valueColor,wide,id,body}){
   return `
-  <div class="kpi-card">
+  <div class="kpi-card${wide?' wide':''}${id?' clickable':''}"${id?` id="${id}" role="button" tabindex="0"`:''}>
     <div class="kpi-top">
       <div class="kpi-icon ${color}">${ICONS[icon]}</div>
       ${delta!==undefined ? `<span class="kpi-badge ${deltaUp?'up':'down'}">${delta}</span>` : ''}
     </div>
     <div>
       <div class="kpi-title">${title}</div>
-      <div class="kpi-value">${value}</div>
+      ${body || `<div class="kpi-value"${valueColor?` style="color:${valueColor};"`:''}>${value}</div>`}
+      ${sub ? `<div class="kpi-sub">${sub}</div>` : ''}
     </div>
     ${spark ? `<div class="kpi-spark">${sparklineSVG(spark, sparkColor)}</div>` : ''}
   </div>`;
@@ -1888,24 +1989,14 @@ function setupStickyBarScroll(){
 function renderUpcomingList(){
   const el = document.getElementById('upcomingList');
   if(!el) return;
-  const items = [];
-  DB.cards.forEach(c=>{
-    const inv = getComputedInvoice(c);
-    if(inv>0){
-      items.push({name:`Fatura ${c.name}`, value:inv, days:daysUntilDay(c.dueDay), icon:cardBadge(c.name,26)});
-    }
-  });
-  (DB.fixedExpenses||[]).filter(f=>f.active).forEach(f=>{
-    items.push({name:f.name, value:f.amount, days:daysUntilDay(f.billingDay), icon:categoryIconBadge(f.category,26)});
-  });
-  items.sort((a,b)=>a.days-b.days);
+  const items = payablePlan().items.map(i=>({...i, icon:i.card ? cardBadge(i.card,26) : categoryIconBadge(i.category,26)}));
   if(items.length===0){ el.innerHTML = `<div class="empty-state">Nada previsto por enquanto.</div>`; return; }
   el.innerHTML = items.slice(0,6).map(it=>`
     <div style="display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid var(--border);">
       ${it.icon}
       <div style="flex:1; min-width:0;">
         <div style="font-size:12.5px; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${it.name}</div>
-        <div style="font-size:11px; color:var(--text-dim);">${it.days===0?'hoje':it.days===1?'amanhã':`em ${it.days} dias`}</div>
+        <div style="font-size:11px; color:var(--text-dim);">${fmtDate(it.date).slice(0,5)} · ${whenLabel(it.date)}</div>
       </div>
       <div style="font-size:12.5px; font-weight:700; color:var(--red);">${fmtBRL(it.value)}</div>
     </div>`).join('');
@@ -2045,18 +2136,35 @@ function renderKPIs(){
   const reserves = reservesTotals();
   const instT = installmentsTotals();
 
+  const plan = payablePlan();
+  const next = plan.items[0];
+  const nextMonth = nextCompetencia(plan.month);
+  const nextName = MONTH_NAMES_FULL[Number(nextMonth.slice(5))-1].toLowerCase();
+  const inst = installmentsDueIn(nextMonth);
+  const limitsHTML = `<div class="kpi-limits">${DB.cards.map(c=>{
+    const avail = getAvailableLimit(c), pct = Number(c.limit)>0 ? clamp(avail/Number(c.limit)*100,0,100) : 0;
+    return `<div class="row"><span>${c.name}</span><div class="bar"><span style="width:${pct}%; background:${pct<10?'var(--red)':(CARD_COLORS[c.name]||'var(--purple)')};"></span></div><b>${fmtBRL(avail)}</b></div>`;
+  }).join('')}</div>`;
   document.getElementById('kpiMain').innerHTML = [
-    kpiCard({icon:'cards',color:'red',title:'Fatura fechada total', value:fmtBRL(totalCurrent)}),
-    kpiCard({icon:'cards',color:'amber',title:'Fatura atual total (aberto)', value:fmtBRL(totalNext)}),
-    kpiCard({icon:'cards',color:'blue',title:'Limite disponível total', value:fmtBRL(totalAvail)}),
-    kpiCard({icon:'reserves',color:'green',title:'Reservas', value:fmtBRL(reserves.total)}),
-    kpiCard({icon:'installments',color:'purple',title:'Parcelado no futuro', value:fmtBRL(instT.remainingTotal)}),
-    kpiCard({icon:'events',color:'green',title:'A receber (eventos)', value:fmtBRL(ev.toReceive)}),
+    kpiCard({id:'kpiPayable',icon:'down',color:'red',title:`A pagar em ${plan.monthName}`, value:fmtBRL(plan.total),
+      sub: plan.left<0 ? `<b style="color:var(--red);">faltam ${fmtBRL(-plan.left)}</b> · ver lista` : `sobram ${fmtBRL(plan.left)} · ver lista`}),
+    kpiCard({icon:'events',color:'amber',title:'Próximo vencimento', value: next ? fmtBRL(next.value) : '—',
+      sub: next ? `${next.name} · ${whenLabel(next.date)}` : 'Nada previsto'}),
+    kpiCard({icon:'dashboard',color:plan.perDay>0?'green':'red',title:'Posso gastar por dia', value:fmtBRL(plan.perDay), valueColor:plan.perDay>0?'var(--green)':'var(--red)',
+      sub: plan.perDay>0 ? `até o fim de ${plan.monthName}` : 'o que você tem já está comprometido'}),
+    kpiCard({icon:'events',color:'green',title:'A receber (eventos)', value:fmtBRL(ev.toReceive), sub: ev.pendingCount ? `${ev.pendingCount} evento${ev.pendingCount>1?'s':''} pendente${ev.pendingCount>1?'s':''}` : 'nenhum evento pendente'}),
+    kpiCard({icon:'cards',color:'amber',title:'Faturas abertas', value:fmtBRL(totalNext), sub: totalCurrent>0 ? `<b style="color:var(--red);">+ ${fmtBRL(totalCurrent)} já fechadas</b>` : 'nenhuma fechada a pagar'}),
+    kpiCard({icon:'installments',color:'purple',title:`Parcelas em ${nextName}`, value:fmtBRL(inst.total),
+      sub: inst.refundable>0 ? `${fmtBRL(inst.refundable)} é reembolsável` : `${inst.count} parcela${inst.count===1?'':'s'}`}),
+    kpiCard({icon:'cards',color:'blue',title:'Limite livre por cartão', wide:true, body:limitsHTML}),
   ].join('');
+  const payEl = document.getElementById('kpiPayable');
+  payEl.addEventListener('click', openPayableModal);
+  payEl.addEventListener('keydown', e=>{ if(e.key==='Enter') openPayableModal(); });
 
   const best = bestCard();
   document.getElementById('bestCardName').textContent = best ? best.name : '—';
-  document.getElementById('bestCardAvail').textContent = best ? fmtBRL(best.avail)+' livre' : '—';
+  document.getElementById('bestCardAvail').textContent = best ? `vence ${fmtDate(best.due).slice(0,5)} · ${fmtBRL(best.avail)} livre` : '—';
 
   document.getElementById('currentMonthLabel').textContent = MONTH_NAMES_FULL[new Date().getMonth()] + ' de ' + new Date().getFullYear();
 }
@@ -2097,7 +2205,7 @@ function creditCardBarHTML(c){
     <div class="cc-bar-track"><span style="width:${pct}%; background:${color};"></span></div>
     <div class="cc-bar-stats">
       <div><span class="cc-label">Fatura fechada</span><b style="color:var(--red);">${fmtBRL(invoice)}</b></div>
-      <div><span class="cc-label">Fatura atual (aberto)</span><b style="color:var(--amber);">${fmtBRL(nextInv)}</b></div>
+      <div><span class="cc-label">Fatura aberta</span><b style="color:var(--amber);">${fmtBRL(nextInv)}</b></div>
       <div><span class="cc-label">Limite disponível</span><b>${fmtBRL(avail)}</b></div>
       <div><span class="cc-label">% usado</span><b>${pct.toFixed(0)}%</b></div>
       <button class="btn btn-sm" data-show-breakdown="${c.name}" style="background:transparent; border:1px solid var(--border);">Ver conta</button>
@@ -2127,7 +2235,7 @@ function creditCardHTML(c, withActions){
         <div class="cc-sub">vence dia ${c.dueDay}</div>
       </div>
       <div class="cc-invoice-block">
-        <div class="cc-label">FATURA ATUAL <span style="font-weight:400; text-transform:none;">(em aberto)</span></div>
+        <div class="cc-label">FATURA ABERTA</div>
         <div class="cc-value-md" style="color:var(--amber);">${fmtBRL(nextInv)}</div>
         <div class="cc-sub">fecha dia ${c.closingDay}</div>
       </div>
@@ -2244,8 +2352,8 @@ function renderCardsCentral(){
   const t = cardTotals();
   const best = bestCard();
   document.getElementById('ccSummary').innerHTML = `
-    <div>Fatura atual total<b>${fmtBRL(t.totalCurrent)}</b></div>
-    <div>Próxima fatura total<b>${fmtBRL(t.totalNext)}</b></div>
+    <div>Faturas fechadas<b>${fmtBRL(t.totalCurrent)}</b></div>
+    <div>Faturas abertas<b>${fmtBRL(t.totalNext)}</b></div>
     <div>Limite total<b>${fmtBRL(t.totalLimit)}</b></div>
     <div>Disponível total<b>${fmtBRL(t.totalAvail)}</b></div>
     <div>Melhor cartão agora<b style="color:var(--green)">${best?best.name:'—'}</b></div>
@@ -2389,7 +2497,7 @@ function renderInvoicesView(){
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
         <h4>${c.name} <span style="color:var(--text-secondary); font-weight:400;">— fecha dia ${c.closingDay}</span></h4>
         <div style="font-size:13px; display:flex; align-items:center; gap:10px;">
-          <span><span style="color:var(--text-secondary);">Fatura atual (em aberto): </span><b style="color:var(--amber);">${fmtBRL(nextInv)}</b></span>
+          <span><span style="color:var(--text-secondary);">Fatura aberta: </span><b style="color:var(--amber);">${fmtBRL(nextInv)}</b></span>
           <button class="btn btn-sm" data-future-invoices="${c.name}">Ver faturas futuras</button>
         </div>
       </div>
@@ -2450,7 +2558,7 @@ function closeInvoiceManually(cardName){
   if(!c) return;
   const openAmount = getComputedNextInvoice(c);
   const closedAmount = getComputedInvoice(c);
-  if(!confirm(`Fechar a fatura atual do ${cardName} agora?\n\nO que está em "fatura atual (em aberto)" (${fmtBRL(openAmount)}) vira "fatura fechada" (somando com o que já estava lá, se ainda não foi pago), e a fatura em aberto zera pra começar o próximo ciclo.`)) return;
+  if(!confirm(`Fechar a fatura atual do ${cardName} agora?\n\nO que está em "fatura aberta" (${fmtBRL(openAmount)}) vira "fatura fechada" (somando com o que já estava lá, se ainda não foi pago), e a fatura em aberto zera pra começar o próximo ciclo.`)) return;
 
   const {lastClosedCycle, openCycle} = getCardCycles(c.closingDay);
   c.currentInvoice = Math.round((closedAmount + openAmount)*100)/100;
@@ -2478,7 +2586,7 @@ function openLimitBreakdownModal(cardName){
     <div style="font-size:13px; display:flex; flex-direction:column; gap:8px;">
       <div style="display:flex; justify-content:space-between;"><span>Limite total</span><b>${fmtBRL(c.limit)}</b></div>
       <div style="display:flex; justify-content:space-between; color:var(--red);"><span>− Fatura fechada</span><b>${fmtBRL(invoice)}</b></div>
-      <div style="display:flex; justify-content:space-between; color:var(--amber);"><span>− Fatura atual (em aberto)</span><b>${fmtBRL(nextInv)}</b></div>
+      <div style="display:flex; justify-content:space-between; color:var(--amber);"><span>− Fatura aberta</span><b>${fmtBRL(nextInv)}</b></div>
       <div style="display:flex; justify-content:space-between; color:var(--purple);"><span>− Compromisso futuro de parcelamentos</span><b>${fmtBRL(futureCommit)}</b></div>
       ${insts.length>0 ? `<div style="padding-left:14px; font-size:11.5px; color:var(--text-dim); display:flex; flex-direction:column; gap:3px;">
         ${insts.map(i=>`<div style="display:flex; justify-content:space-between;"><span>${i.purchase} (${i.installmentsCount-i.remainingInstallments}/${i.installmentsCount}, restam ${i.remainingInstallments})</span><span>${fmtBRL(i.installmentValue)} × ${i.remainingInstallments} = ${fmtBRL(i.installmentValue*i.remainingInstallments)}</span></div>`).join('')}
@@ -2881,6 +2989,22 @@ function renderAllCharts(){
   safeRun(renderChartDaily, 'gráfico de gastos por dia');
   safeRun(()=>renderChartReserves('chartReserves','res1'), 'gráfico de reservas');
   safeRun(()=>renderChartReserves('chartReserves2','res2'), 'gráfico de reservas (aba Reservas)');
+  hideEmptyCharts();
+}
+function hideEmptyCharts(){
+  // sem dados, o gráfico some do dashboard e volta sozinho quando tiver o que mostrar
+  const comp = currentCompetencia();
+  const hasHistory = DB.movements.some(m=>m.competencia<=comp);
+  document.querySelectorAll('#view-dashboard .chart-card').forEach(card=>{
+    const insight = card.querySelector('.chart-insight');
+    if(!insight) return;
+    const empty = /^(Ainda não há|Nenhum gasto lançado)/.test(insight.textContent.trim());
+    // cartão com botão de período só some quando não há histórico nenhum (senão não daria pra trocar o período)
+    card.style.display = (card.querySelector('.chart-period-toggle') ? !hasHistory : empty) ? 'none' : '';
+  });
+  const slot = document.getElementById('filtersSlotAnalises');
+  slot.style.display = hasHistory ? '' : 'none';
+  document.getElementById('analisesEmpty').style.display = hasHistory ? 'none' : '';
 }
 
 /* ============================================================
@@ -3411,14 +3535,14 @@ function openCardModal(name){
       <div class="field"><label>Fechamento (dia)</label><input type="number" min="1" max="31" id="f_closing" value="${c.closingDay}"></div>
       <div class="field"><label>Vencimento (dia)</label><input type="number" min="1" max="31" id="f_due" value="${c.dueDay}"></div>
       <div class="field"><label>Corrigir fatura fechada (R$)</label><input type="number" step="0.01" id="f_curr" value="${invoiceFechada}"></div>
-      <div class="field"><label>Corrigir fatura atual — em aberto (R$)</label><input type="number" step="0.01" id="f_next" value="${invoiceAberta}"></div>
+      <div class="field"><label>Corrigir fatura aberta (R$)</label><input type="number" step="0.01" id="f_next" value="${invoiceAberta}"></div>
       <div class="field full"><label>Corrigir limite disponível (R$)</label><input type="number" step="0.01" id="f_avail" value="${availAtual}"></div>
     </div>
     <p style="font-size:11.5px; color:var(--text-dim); margin-top:4px;">
       "Saldo da conta", as duas faturas e o "Limite disponível" são calculados automaticamente a partir das
       suas Movimentações. Só mexa nesses campos se precisar <b>corrigir</b> pra bater com o que o banco mostra.
       Se o cartão ainda não fechou esse mês, a "fatura fechada" deve ficar em R$ 0 — o valor todo entra em
-      "fatura atual (em aberto)". Corrigir aqui não apaga nada do que já foi lançado — só ajusta o cálculo
+      "fatura aberta". Corrigir aqui não apaga nada do que já foi lançado — só ajusta o cálculo
       daqui pra frente.
     </p>
     <div class="modal-actions">
