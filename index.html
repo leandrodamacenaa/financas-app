@@ -4654,6 +4654,183 @@ function renderAll(){
   safeRun(updateLastUpdateLabel, 'data de atualização');
 }
 
+/* ============================================================
+   LANÇAR POR VOZ — o Atalho do iPhone abre o app com #lancar=<frase falada>
+   Ex: "gastei 25 no cartão de crédito Nubank com alimentação"
+   ============================================================ */
+const VOICE_CATEGORY_WORDS = {
+  'Alimentação':'alimentacao agua refrigerante suco comida almoco almocei jantar janta lanche cafe padaria restaurante mercado supermercado ifood pizza hamburguer acai marmita sorvete bebida cerveja feira acougue pao salgado botafogo subway',
+  'Transporte':'transporte uber 99 taxi gasolina combustivel onibus estacionamento pedagio etanol passagem corrida',
+  'Saúde':'saude farmacia remedio drogasil medico dentista consulta exame academia',
+  'Faculdade':'faculdade curso livro livros medcof sanar apostila xerox impressao jaleco congresso estudo estudos',
+  'Tecnologia':'tecnologia celular computador notebook carregador iphone fone',
+  'Lazer':'lazer cinema festa bar show viagem jogo balada role',
+  'Assinaturas':'assinaturas assinatura spotify netflix claude apple icloud youtube mensalidade',
+  'Moradia':'moradia aluguel luz energia internet condominio casa moveis gas utensilios',
+  'Vestuário':'vestuario roupa roupas camisa camiseta calca tenis sapato mochila',
+  'Financeiro':'financeiro juros tarifa multa imposto iof',
+  'Reembolsável':'reembolsavel reembolso',
+  'Outros':'outros outro outras presente'
+};
+function voiceNorm(t){ return String(t).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase(); }
+function voiceWordsToDigits(t){
+  // o ditado quase sempre escreve em algarismos; aqui cobre "vinte e cinco", "mil e duzentos"
+  const N = {um:1,uma:1,dois:2,duas:2,tres:3,quatro:4,cinco:5,seis:6,sete:7,oito:8,nove:9,dez:10,onze:11,doze:12,treze:13,quatorze:14,catorze:14,quinze:15,dezesseis:16,dezessete:17,dezoito:18,dezenove:19,
+    vinte:20,trinta:30,quarenta:40,cinquenta:50,sessenta:60,setenta:70,oitenta:80,noventa:90,cem:100,cento:100,duzentos:200,trezentos:300,quatrocentos:400,quinhentos:500,seiscentos:600,setecentos:700,oitocentos:800,novecentos:900};
+  const w = t.split(/\s+/), out = [];
+  for(let i=0;i<w.length;){
+    const isNum = x=> x!==undefined && (x in N || x==='mil');
+    if(!isNum(w[i]) || ((w[i]==='um'||w[i]==='uma') && !['real','mil','e'].includes(w[i+1]))){
+      if(/^\d+$/.test(w[i]) && w[i+1]==='mil'){ // "2 mil", "2 mil e 500"
+        let v = Number(w[i])*1000; i += 2;
+        if(w[i]==='e' && /^\d{1,3}$/.test(w[i+1]||'')){ v += Number(w[i+1]); i += 2; }
+        out.push(String(v)); continue;
+      }
+      out.push(w[i++]); continue;
+    }
+    let total = 0, cur = 0;
+    while(i<w.length){
+      if(w[i]==='mil'){ total += (cur||1)*1000; cur = 0; i++; }
+      else if(w[i] in N){ cur += N[w[i]]; i++; }
+      else if(w[i]==='e' && isNum(w[i+1])) i++;
+      else break;
+    }
+    out.push(String(total+cur));
+  }
+  return out.join(' ');
+}
+function parseVoiceEntry(raw){
+  const original = String(raw||'').slice(0,300).replace(/\u00a0/g,' ').replace(/\s+/g,' ').trim();
+  let t = ' '+voiceWordsToDigits(voiceNorm(original).replace(/[!?;:"]/g,' ').replace(/[.,](?=\s|$)/g,' ').trim())+' ';
+  const r = {original, type:'despesa', amount:null, account:null, paymentMethod:null, category:null, description:'', date:todayISO(), installments:0};
+  const take = re=>{ const m = t.match(re); if(m) t = t.replace(m[0],' ').replace(/ +/g,' '); return m; };
+
+  if(take(/ (recebi|ganhei|entrou|entraram|caiu|me pagou|me pagaram)(?= )/)) r.type = 'receita';
+  take(/ (gastei|paguei|comprei|lanca|lancar|lance|gasto de|gastos? )(?= )/);
+  const day = take(/ (anteontem|ontem|hoje)(?= )/);
+  if(day && day[1]!=='hoje'){ const d = new Date(); d.setDate(d.getDate()-(day[1]==='ontem'?1:2)); r.date = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
+
+  const inst = take(/ (?:parcelad[oa] )?(?:em |de )?(\d{1,2}) ?(?:x|vezes|parcelas)(?= )/);
+  if(inst) r.installments = Number(inst[1]);
+  if(take(/ parcelad[oa](?= )/) && !r.installments) r.installments = 2;
+
+  const num = '(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d+(?:[.,]\\d{1,2})?)';
+  const toNum = x=> /\.\d{3}(\D|$)/.test(x) ? Number(x.replace(/\./g,'').replace(',','.')) : Number(x.replace(',','.'));
+  let m = take(new RegExp(` ${num} ?(?:reais|real)(?: e (\\d{1,2})(?: centavos)?(?= ))?(?= )`)) || take(new RegExp(` r\\$ ?${num}(?: e (\\d{1,2}) centavos)?(?= )`));
+  if(!m){ const c = take(/ (\d{1,2}) centavos(?= )/); if(c) r.amount = Number(c[1])/100; }
+  if(!m && r.amount===null) m = take(new RegExp(` (?!99 (?:app|pop|ride|corrida))${num}(?: e (\\d{1,2}) centavos)?(?= )`));
+  if(m) r.amount = toNum(m[1]) + (m[2] ? Number(m[2])/100 : 0);
+  if(r.amount!==null) r.amount = Math.round(r.amount*100)/100;
+  if(!(r.amount>0)) r.amount = null;
+
+  // forma de pagamento e conta
+  if(take(/ (?:n[oa] |do |em |com |pelo )?(?:cartao (?:de |no )?)?credito(?= )/)) r.paymentMethod = 'Crédito';
+  else if(take(/ (?:n[oa] |do |em |com |pelo )?(?:cartao (?:de |no )?)?debito(?= )/)) r.paymentMethod = 'Débito';
+  else if(take(/ (?:n[oa] |do |em |com |por |pelo |via )?pi(?:x|cs|ques)(?= )/)) r.paymentMethod = 'Pix';
+  else if(take(/ (?:n[oa] |por |via |com )?transferencia(?= )/)) r.paymentMethod = 'Transferência';
+  const pre = ' (?:(?:n[oa]|d[oae]|em|com|pel[oa]|usando) )?(?:(?:o|a) )?(?:(?:minha |a )?conta (?:d[oae] )?)?(?:cartao (?:d[oae] )?)?';
+  const ACC = [['Mercado Pago','mercado pago'],['Nubank','(?:nu ?bank|nubanque|new ?bank|roxinho)'],['PicPay','(?:pic ?pay|pic ?pei|pique ?pay|picpei)'],['Neon','neon'],['Caixa','caixa(?: economica)?(?: federal)?'],['Dinheiro','(?:dinheiro|especie)(?: vivo)?']];
+  for(const [name,re] of ACC){ if(take(new RegExp(pre+re+'(?= )'))){ r.account = name; break; } }
+  take(/ (?:n[oa] |d[oa] )?(?:cartao|conta)(?= )/);
+  if(r.account==='Dinheiro') r.paymentMethod = 'Dinheiro';
+  else if(!r.paymentMethod && r.type==='receita') r.paymentMethod = 'Pix';
+  else if(!r.paymentMethod && r.account && !CARD_NAMES.includes(r.account)) r.paymentMethod = 'Débito';
+
+  // o que sobrou é o que foi comprado
+  take(/ na categoria(?= )/); take(/ categoria(?= )/);
+  const rest = t.trim().split(/\s+/).filter(Boolean);
+  const direct = CATEGORIES.find(c=>rest.includes(voiceNorm(c)));
+  const byWord = Object.keys(VOICE_CATEGORY_WORDS).find(c=>{ const ws = VOICE_CATEGORY_WORDS[c].split(' '); return rest.some(w=>ws.includes(w)); });
+  const waterBill = /conta d[ea] agua/.test(voiceNorm(original));
+  r.category = waterBill ? 'Moradia' : (direct && direct!=='Poupança' ? direct : null) || byWord || 'Outros';
+  const stop = new Set('de do da dos das no na nos nas em com por pelo pela pra para o a os as e um uma que eu foi meu minha r$ reais'.split(' '));
+  let words = rest.filter(w=>!(direct && w===voiceNorm(direct) && rest.filter(x=>!stop.has(x)).length>1));
+  while(words.length && stop.has(words[0])) words.shift();
+  while(words.length && stop.has(words[words.length-1])) words.pop();
+  // devolve os acentos do que foi falado e tira qualquer símbolo (o texto vem de fora, pelo link)
+  const accents = {}; original.split(/\s+/).forEach(w=>{ const k = w.replace(/[^\p{L}\p{N}-]/gu,''); accents[voiceNorm(k)] = k; });
+  const desc = words.map(w=>accents[w]||w).join(' ').replace(/[^\p{L}\p{N} .\/-]/gu,'').trim().slice(0,60);
+  r.description = desc ? desc.charAt(0).toUpperCase()+desc.slice(1) : r.category;
+
+  r.missing = [];
+  if(r.amount===null) r.missing.push('o valor');
+  if(!r.account) r.missing.push('a conta');
+  if(!r.paymentMethod) r.missing.push('se foi crédito, débito ou Pix');
+  if(r.type==='despesa' && r.paymentMethod==='Crédito' && r.account && !CARD_NAMES.includes(r.account)) r.missing.push('uma forma de pagamento válida (essa conta não tem crédito)');
+  if(r.installments>1) r.missing.push('a confirmação do parcelamento');
+  return r;
+}
+async function launchVoiceEntry(raw){
+  const v = parseVoiceEntry(raw);
+  if(v.missing.length){
+    // faltou algo: não inventa, abre o formulário já preenchido com o que entendeu
+    openMovModal();
+    const set = (id,val)=>{ const el = document.getElementById(id); if(el && val!==null && val!==''){ el.value = val; el.dispatchEvent(new Event('change')); } };
+    set('f_date', v.date); set('f_type', v.type); set('f_category', v.category); set('f_account', v.account);
+    set('f_pay', v.paymentMethod); set('f_amount', v.amount); set('f_desc', v.description);
+    if(v.installments>1){ set('f_pay','Crédito'); set('f_installment_mode','parcelado'); set('f_installment_count', v.installments); }
+    showToast(`Faltou ${v.missing.join(' e ')}. Confira e toque em Salvar.`);
+    return;
+  }
+  const repeated = DB.movements.some(m=>m.date===v.date && m.account===v.account && m.type===v.type && Number(m.amount)===v.amount && m.description===v.description);
+  const mov = {id:uid(), date:v.date, type:v.type, category:v.category, description:v.description, account:v.account,
+    paymentMethod:v.paymentMethod, amount:v.amount, competencia:competenciaOf(v.date)};
+  DB.movements.push(mov);
+  renderAll();
+  const card = v.paymentMethod==='Crédito' && v.type==='despesa' ? DB.cards.find(c=>c.name===v.account) : null;
+  const after = card ? `Fatura aberta do ${v.account}: <b>${fmtBRL(getComputedNextInvoice(card))}</b> · limite livre: <b>${fmtBRL(getAvailableLimit(card))}</b>`
+    : `Saldo ${v.account==='Dinheiro'?'em dinheiro':'em '+v.account}: <b>${fmtBRL(getAccountBalance(v.account))}</b>`;
+  openModal(`
+    <div class="modal-head"><h3>${v.type==='receita'?'Receita lançada':'Gasto lançado'} ✓</h3><button id="modalClose">&times;</button></div>
+    <div style="font-size:30px; font-weight:800; color:${v.type==='receita'?'var(--green)':'var(--red)'};">${fmtBRL(v.amount)}</div>
+    <div style="font-size:15px; font-weight:600; margin-top:6px;">${v.description}</div>
+    <div style="font-size:13px; color:var(--text-dim); margin-top:4px;">${v.category} · ${v.paymentMethod}${v.account!=='Dinheiro' ? ' · '+v.account : ''} · ${fmtDate(v.date)}</div>
+    <div style="font-size:13px; margin-top:14px;">${after}</div>
+    ${repeated ? `<div style="font-size:13px; margin-top:10px; color:var(--amber);">Já existia um lançamento igual a esse no mesmo dia. Se foi repetido, toque em Desfazer.</div>` : ''}
+    <div class="modal-actions">
+      <button class="btn btn-danger" id="voiceUndo">Desfazer</button>
+      <button class="btn" id="voiceEdit">Editar</button>
+      <button class="btn btn-primary" id="modalCancel">Ok</button>
+    </div>
+  `);
+  document.getElementById('voiceUndo').addEventListener('click', ()=>{
+    DB.movements = DB.movements.filter(m=>m.id!==mov.id);
+    saveDB(DB); closeModal(); renderAll(); showToast('Lançamento desfeito.');
+  });
+  document.getElementById('voiceEdit').addEventListener('click', ()=>{ closeModal(); openMovModal(mov.id); });
+  await saveDB(DB);
+}
+function consumeVoiceHash(){
+  const m = location.hash.match(/^#lancar=(.*)$/s);
+  if(!m || !DB) return;
+  // apaga da barra de endereço ANTES de lançar, pra recarregar a página não lançar de novo
+  history.replaceState(null, '', location.pathname);
+  let text = m[1].replace(/\+/g,' ');
+  try{ text = decodeURIComponent(text); }catch(e){}
+  if(text.trim()) launchVoiceEntry(text);
+}
+window.addEventListener('hashchange', consumeVoiceHash);
+
+/* O mesmo app pode estar aberto em dois lugares (Safari e ícone da Tela de Início). Ao voltar
+   pra ele, busca o que mudou na nuvem — senão a tela antiga salvaria por cima dos lançamentos novos. */
+let SYNCING = false;
+async function syncFromCloud(){
+  if(!DB || !CURRENT_UID || SYNCING || document.visibilityState!=='visible') return;
+  SYNCING = true;
+  try{
+    const raw = await window.__fb.loadData(CURRENT_UID);
+    const cloud = raw && JSON.parse(raw);
+    const modalOpen = !!document.querySelector('#modalOverlay.active');
+    if(cloud && !modalOpen && ((cloud.meta||{}).updatedAt||'') > ((DB.meta||{}).updatedAt||'')){
+      DB = cloud;
+      if(migrateBaselines()) await saveDB(DB);
+      renderAll();
+    }
+  }catch(e){ console.warn('Não consegui buscar atualizações agora.', e); }
+  finally{ SYNCING = false; }
+}
+document.addEventListener('visibilitychange', syncFromCloud);
+
 /* INIT */
 async function init(){
   renderNav();
@@ -4680,6 +4857,7 @@ async function init(){
   renderAll();
   const overlay = document.getElementById('loadingOverlay');
   if(overlay){ overlay.style.opacity = '0'; setTimeout(()=>overlay.remove(), 300); }
+  consumeVoiceHash();
 }
 init();
 
