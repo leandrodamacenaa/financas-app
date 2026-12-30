@@ -1421,7 +1421,8 @@ function futureInstallmentCommitment(cardName){
   // vira movimentação (seja pelo motor automático, seja na criação) — então já
   // representa exatamente o que ainda NÃO foi contado em nenhuma fatura, sem precisar
   // de nenhuma conta extra pra evitar duplicidade.
-  return (DB.installments||[]).filter(i=>i.card===cardName && Number(i.remainingInstallments)>0)
+  // noLimitHold = cobrança mês a mês (ex: plano de estudos): só pesa no limite quando cai na fatura.
+  return (DB.installments||[]).filter(i=>i.card===cardName && Number(i.remainingInstallments)>0 && !i.noLimitHold)
     .reduce((s,i)=> s + Number(i.installmentValue)*Number(i.remainingInstallments), 0);
 }
 function getAvailableLimit(c){
@@ -2467,7 +2468,7 @@ function openLimitBreakdownModal(cardName){
   if(!c) return;
   const invoice = getComputedInvoice(c);
   const nextInv = getComputedNextInvoice(c);
-  const insts = (DB.installments||[]).filter(i=>i.card===cardName && Number(i.remainingInstallments)>0);
+  const insts = (DB.installments||[]).filter(i=>i.card===cardName && Number(i.remainingInstallments)>0 && !i.noLimitHold);
   const futureCommit = futureInstallmentCommitment(cardName);
   const adjustment = Number(c.availableLimitAdjustment)||0;
   const avail = getAvailableLimit(c);
@@ -3573,7 +3574,7 @@ function renderInstallmentsView(){
     const canLaunch = !quitado && installmentLaunchInfo(i).canLaunch;
     return `
     <tr style="${quitado?'opacity:.6;':''}">
-      <td style="display:flex; align-items:center; gap:8px; font-weight:600;">${categoryIconBadge(i.category,22)}${i.purchase}</td>
+      <td style="display:flex; align-items:center; gap:8px; font-weight:600;">${categoryIconBadge(i.category,22)}<span>${i.purchase}${i.noLimitHold?'<div style="font-size:11px; font-weight:400; color:var(--text-dim);">não prende o limite</div>':''}</span></td>
       <td><span style="display:flex; align-items:center; gap:6px;">${cardBadge(i.card,20)}${i.card}</span></td>
       <td>${done}/${i.installmentsCount}</td>
       <td style="font-weight:700;">${fmtBRL(i.installmentValue)}</td>
@@ -4185,6 +4186,9 @@ function openInstallmentModal(id){
       <div class="field"><label>Valor da parcela (R$)</label><input type="number" step="0.01" id="f_instval" value="${i.installmentValue}"></div>
       <div class="field"><label>Parcelas restantes</label><input type="number" id="f_remaining" value="${i.remainingInstallments}"></div>
       <div class="field"><label>Data da compra</label><input type="date" id="f_pdate" value="${i.purchaseDate}"></div>
+      <div class="field"><label>Prende o limite do cartão?</label>
+        <select id="f_hold"><option value="sim">Sim, o valor todo (compra parcelada)</option><option value="nao" ${i.noLimitHold?'selected':''}>Não, cobra mês a mês</option></select>
+      </div>
     </div>
     ${!editing ? `<p style="font-size:11.5px; color:var(--text-dim); margin-top:8px;">Este mês não lança nada automaticamente (você já deve ter ajustado a fatura atual manualmente, se essa parcela já está em andamento). A partir do <b>mês que vem</b>, o app lança sozinho a parcela em Movimentações, na data de cobrança, e desconta 1 de "parcelas restantes" a cada lançamento.</p>` : ''}
     <div class="modal-actions">
@@ -4202,6 +4206,7 @@ function openInstallmentModal(id){
       installmentValue: parseFloat(document.getElementById('f_instval').value)||0,
       remainingInstallments: parseInt(document.getElementById('f_remaining').value)||0,
       purchaseDate: document.getElementById('f_pdate').value,
+      noLimitHold: document.getElementById('f_hold').value === 'nao',
     };
     if(!payload.purchase){ showToast('Preencha o nome da compra.'); return; }
     if(editing){
