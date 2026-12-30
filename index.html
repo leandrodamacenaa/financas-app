@@ -1095,7 +1095,11 @@ function fmtDate(iso){
   const [y,m,d] = iso.split('-');
   return `${d}/${m}/${y}`;
 }
-function todayISO(){ return new Date().toISOString().slice(0,10); }
+function todayISO(){
+  // data LOCAL do aparelho (toISOString usa UTC e, no Brasil, viraria "amanhã" depois das 21h)
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+}
 function competenciaOf(iso){ return iso.slice(0,7); } // yyyy-mm
 function uid(){ return 'id' + Math.random().toString(36).slice(2,10) + Date.now().toString(36); }
 function clamp(n,a,b){ return Math.max(a, Math.min(b,n)); }
@@ -1114,64 +1118,36 @@ function mulberry32(seed){
    SEED DATA (fictício)
    ============================================================ */
 function seedData(){
-  // Dados reais importados de CONTROLE_DE_CONTAS.xlsx
+  // Dados 100% fictícios, só pra demonstração. Nunca colocar valores reais aqui: este arquivo é público.
+  const comp = currentCompetencia(), prev = prevCompetencia(comp), todayStr = todayISO();
+  const mov = (c, day, type, category, description, paymentMethod, amount)=>
+    ({id:uid(), date:`${c}-${day}`, type, category, description, account:'Nubank', paymentMethod, amount, competencia:c});
   const movements = [
-    {id:uid(), date:'2026-06-01', type:'receita', category:'Outros', description:'Bolsa Medicina', account:'Nubank', paymentMethod:'Transferência', amount:700, competencia:'2026-06'},
-    {id:uid(), date:'2026-06-05', type:'receita', category:'Outros', description:'Evento', account:'Nubank', paymentMethod:'Transferência', amount:350, competencia:'2026-06'},
-    {id:uid(), date:'2026-06-10', type:'despesa', category:'Alimentação', description:'Mercado', account:'Nubank', paymentMethod:'Crédito', amount:120, competencia:'2026-06'},
-    {id:uid(), date:'2026-07-12', type:'despesa', category:'Tecnologia', description:'Parcela Iphone', account:'Nubank', paymentMethod:'Crédito', amount:420, competencia:'2026-07'},
+    mov(prev,'05','receita','Outros','Salário (exemplo)','Transferência',2000),
+    mov(prev,'10','despesa','Alimentação','Mercado (exemplo)','Pix',300),
+    mov(comp,'01','receita','Outros','Salário (exemplo)','Transferência',2000),
+    mov(comp,'01','despesa','Transporte','Combustível (exemplo)','Pix',150),
   ];
-
   const events = [
-    {id:uid(), number:1, date:'2026-04-16', local:"3R Eventos", type:"Casamento", function:"Bartender", hours:7, additional:0, baseValue:490, totalValue:490, paid:true, paymentDate:'', notes:""},
-    {id:uid(), number:2, date:'2026-04-18', local:"Villa Cavalcare", type:"15 Anos", function:"Coordenador", hours:7, additional:190, baseValue:490, totalValue:680, paid:true, paymentDate:'', notes:"1 HORA EXTRA + 120 PARA MONTAR"},
-    {id:uid(), number:3, date:'2026-04-25', local:"Villa Cavalcare", type:"Casamento", function:"Coordenador", hours:8, additional:0, baseValue:560, totalValue:560, paid:true, paymentDate:'', notes:""},
-    {id:uid(), number:4, date:'2026-05-02', local:"Senador Canedo", type:"Casamento", function:"Coordenador", hours:8, additional:140, baseValue:560, totalValue:700, paid:true, paymentDate:'', notes:"2HRS MONTAGEM"},
-    {id:uid(), number:5, date:'2026-05-09', local:"Kauai", type:"Casamento", function:"Bartender", hours:6, additional:0, baseValue:420, totalValue:420, paid:true, paymentDate:'', notes:""},
-    {id:uid(), number:6, date:'2026-05-15', local:"Casa Andre", type:"Aniversário", function:"Coordenador", hours:5, additional:0, baseValue:350, totalValue:350, paid:true, paymentDate:'', notes:""},
-    {id:uid(), number:7, date:'2026-05-16', local:"Anapolis", type:"Casamento", function:"Bartender", hours:8, additional:0, baseValue:560, totalValue:560, paid:true, paymentDate:'', notes:""},
-    {id:uid(), number:8, date:'2026-05-13', local:"Itaberai", type:"Casamento", function:"Bartender", hours:8, additional:100, baseValue:560, totalValue:660, paid:true, paymentDate:'', notes:"100 ADICIONAL VIAGEM"},
-    {id:uid(), number:9, date:'2026-05-30', local:"Goias Velho", type:"Casamento", function:"Coordenador", hours:7, additional:100, baseValue:490, totalValue:590, paid:true, paymentDate:'', notes:"100 ADICIONAL VIAGEM"},
-    {id:uid(), number:10, date:'2026-06-04', local:"Sallut", type:"Casamento", function:"Bartender", hours:7, additional:0, baseValue:490, totalValue:490, paid:true, paymentDate:'', notes:""},
-    {id:uid(), number:11, date:'2026-06-05', local:"House Marcos", type:"Casamento", function:"Coordenador", hours:6, additional:0, baseValue:420, totalValue:420, paid:true, paymentDate:'', notes:""},
-    {id:uid(), number:12, date:'2026-06-06', local:"Estancia Balli", type:"Casamento", function:"Coordenador", hours:6, additional:120, baseValue:420, totalValue:540, paid:true, paymentDate:'', notes:"R$70 MONT+R$50 CARGA"},
-    {id:uid(), number:13, date:'2026-06-13', local:"Rancho Colorado", type:"Casamento", function:"Coordenador", hours:7, additional:0, baseValue:490, totalValue:490, paid:true, paymentDate:'', notes:""},
-    {id:uid(), number:14, date:'2026-06-20', local:"Vila Borguese", type:"15 Anos", function:"Coordenador", hours:7, additional:100, baseValue:490, totalValue:590, paid:false, paymentDate:'', notes:"100 ADICIONAL VIAGEM"},
-    {id:uid(), number:15, date:'2026-06-23', local:"3R Eventos", type:"Arraia", function:"Bartender", hours:5, additional:0, baseValue:350, totalValue:350, paid:false, paymentDate:'', notes:""},
-    {id:uid(), number:16, date:'2026-06-27', local:"Wake Park", type:"Meio Medico", function:"Coordenador", hours:7, additional:210, baseValue:490, totalValue:700, paid:false, paymentDate:'', notes:"3HRS MONT (+210)"},
-    {id:uid(), number:17, date:'2026-06-30', local:"Bela Vista", type:"Aula Da Saudade", function:"Coordenador", hours:12, additional:0, baseValue:840, totalValue:840, paid:false, paymentDate:'', notes:""}
+    {id:uid(), number:1, date:`${prev}-15`, local:'Salão Exemplo', type:'Casamento', function:'Bartender', hours:6, additional:0, baseValue:300, totalValue:300, paid:true, paymentDate:'', notes:''},
+    {id:uid(), number:2, date:`${comp}-01`, local:'Buffet Exemplo', type:'Aniversário', function:'Bartender', hours:5, additional:0, baseValue:250, totalValue:250, paid:false, paymentDate:'', notes:''},
   ];
-
-  // Cartões: limite/fechamento/vencimento vieram da planilha.
-  // Fatura atual e próxima fatura não constavam na planilha — comece em 0 e edite
-  // clicando no lápis de cada cartão (Central dos Cartões ou aba Cartões).
-  const cards = [
-    {name:'Nubank', limit:3567.10, availableLimit:12.49, closingDay:6, dueDay:15, currentInvoice:727.81, nextInvoice:0, invoiceBaselineDate:todayISO()},
-    {name:'PicPay', limit:3510, availableLimit:120.00, closingDay:7, dueDay:15, currentInvoice:997.62, nextInvoice:0, invoiceBaselineDate:todayISO()},
-    {name:'Mercado Pago', limit:2766.46, availableLimit:1688.65, closingDay:12, dueDay:17, currentInvoice:1077.81, nextInvoice:0, invoiceBaselineDate:todayISO()},
-  ];
-
+  const cards = ['Nubank','PicPay','Mercado Pago'].map(name=>
+    ({name, limit:2000, closingDay:5, dueDay:12, currentInvoice:100, nextInvoice:0, invoiceBaselineDate:todayStr}));
   const installments = [
-    {id:uid(), purchase:'iPhone 15', category:'Tecnologia', card:'Nubank', totalValue:6300, installmentsCount:15, installmentValue:420, purchaseDate:'2026-06-01', remainingInstallments:15},
+    {id:uid(), purchase:'Celular (exemplo)', category:'Tecnologia', card:'Nubank', totalValue:1200, installmentsCount:12, installmentValue:100, purchaseDate:`${prev}-01`, remainingInstallments:10},
   ];
-
   const reserves = [
-    {id:uid(), date:'2026-06-01', institution:'Nubank', type:'Caixinha', entrada:200, saida:0, saldo:200},
+    {id:uid(), date:`${prev}-01`, institution:'Nubank', type:'Caixinha', entrada:200, saida:0, saldo:200},
   ];
-
-  // Saldo atual de cada conta — ponto de partida a partir de hoje; lançamentos futuros somam/subtraem sozinhos
-  const accountBalances = {'Nubank':2926.98, 'PicPay':0.58, 'Mercado Pago':89.73};
-  const todayStr = todayISO();
+  const accountBalances = {'Nubank':1000, 'PicPay':100, 'Mercado Pago':100};
   const accountBalancesAsOf = {'Nubank':todayStr, 'PicPay':todayStr, 'Mercado Pago':todayStr};
-
   const fixedExpenses = [
-    {id:uid(), name:'Claude Code', category:'Tecnologia', amount:100, billingDay:5, account:'Nubank', paymentMethod:'Crédito', active:true},
-    {id:uid(), name:'Plano de celular', category:'Assinaturas', amount:49.90, billingDay:15, account:'Nubank', paymentMethod:'Crédito', active:true},
+    {id:uid(), name:'Streaming (exemplo)', category:'Assinaturas', amount:40, billingDay:15, account:'Nubank', paymentMethod:'Crédito', active:true},
   ];
-
   const budgets = {'Alimentação':500, 'Lazer':200, 'Transporte':250};
   const savingsGoals = [
-    {id:uid(), name:'Reserva de emergência', target:5000, current:reserves.reduce((s,r)=>s+Number(r.entrada)-Number(r.saida),0), deadline:''},
+    {id:uid(), name:'Reserva de emergência', target:5000, current:200, deadline:''},
   ];
 
   return {movements, events, cards, installments, reserves, accountBalances, accountBalancesAsOf, fixedExpenses, budgets, savingsGoals, meta:{createdAt:new Date().toISOString()}};
@@ -1241,15 +1217,14 @@ function waitForAuth(){
 async function loadDB(){
   await waitForFirebase();
   await waitForAuth();
-  try{
-    const raw = await window.__fb.loadData(CURRENT_UID);
-    if(raw){ return JSON.parse(raw); }
-  }catch(e){
-    console.warn('Nenhum dado salvo ainda (ou falha ao ler), começando do zero.', e);
-  }
-  const seeded = seedData();
-  await saveDB(seeded);
-  return seeded;
+  // Se a leitura falhar, o erro sobe pro init(), que mostra a tela de "tentar de novo".
+  // NUNCA salvar nada aqui em caso de erro: isso apagaria os dados reais da pessoa.
+  const raw = await window.__fb.loadData(CURRENT_UID);
+  if(raw){ return JSON.parse(raw); }
+  // a leitura funcionou e não existe nada salvo: é uma conta nova, começa em branco
+  const fresh = emptyData();
+  await saveDB(fresh);
+  return fresh;
 }
 async function saveDB(db){
   db.meta = db.meta || {};
@@ -1416,6 +1391,10 @@ function nextCompetencia(comp){
   const d = new Date(y, m, 1);
   return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}`;
 }
+function isSpending(m){
+  // o que conta como gasto nos totais e gráficos (pagamento de fatura e Reembolsável ficam de fora)
+  return m.type==='despesa' && !m.isInvoicePayment && m.category!=='Reembolsável';
+}
 function sumByTypeComp(comp, type){
   return DB.movements
     .filter(m=>m.competencia===comp && m.type===type && !m.isInvoicePayment && !(type==='despesa' && m.category==='Reembolsável'))
@@ -1482,6 +1461,22 @@ function fixedExpensesTotals(){
   const monthlyTotal = active.reduce((s,f)=>s+Number(f.amount),0);
   return {list, active, monthlyTotal};
 }
+function pendingCommitments(){
+  // Só o que AINDA não virou movimentação: o que já foi lançado já está descontado
+  // no saldo da conta ou na fatura do cartão, então não pode ser descontado de novo.
+  const comp = currentCompetencia();
+  const fixed = (DB.fixedExpenses||[])
+    .filter(f=>f.active && (f.autoLaunchFrom||comp)<=comp && !DB.movements.some(m=>m.fixedExpenseId===f.id && m.competencia===comp))
+    .reduce((s,f)=>s+Number(f.amount),0);
+  const installments = (DB.installments||[])
+    .filter(i=>Number(i.remainingInstallments)>0 && installmentLaunchInfo(i).canLaunch)
+    .reduce((s,i)=>s+Number(i.installmentValue),0);
+  return fixed + installments;
+}
+function getDisponivelReal(){
+  const t = cardTotals();
+  return Math.round((totalAccountBalances() + reservesTotals().total - t.totalCurrent - t.totalNext - pendingCommitments())*100)/100;
+}
 function eventsTotals(){
   const total = DB.events.length;
   const paid = DB.events.filter(e=>e.status==='pago');
@@ -1504,7 +1499,19 @@ function installmentLaunchInfo(i){
   const eligible = period >= startsFrom;
   const already = eligible && DB.movements.some(m=>m.installmentId===i.id &&
     (card ? getInvoiceCycle(m.date, card.closingDay)===period : m.competencia===comp));
-  return {canLaunch: eligible && !already};
+  return {canLaunch: eligible && !already, period};
+}
+function restoreInstallmentAfterDelete(mov){
+  // devolve a parcela excluída pra contagem de "restantes"
+  const inst = mov.installmentId && (DB.installments||[]).find(i=>i.id===mov.installmentId);
+  if(!inst || Number(inst.remainingInstallments) >= Number(inst.installmentsCount)) return;
+  const card = DB.cards.find(c=>c.name===inst.card);
+  const {period} = installmentLaunchInfo(inst);
+  const isCurrent = (card ? getInvoiceCycle(mov.date, card.closingDay) : mov.competencia) === period;
+  // parcela antiga pode ter sido só limpeza de histórico: nesse caso pergunta antes
+  if(!isCurrent && !confirm('Essa parcela é de uma fatura anterior. Ela ainda precisa ser paga?\n\nOK: volta pra contagem de parcelas restantes.\nCancelar: só apaga do histórico.')) return;
+  inst.remainingInstallments = Number(inst.remainingInstallments) + 1;
+  if(isCurrent) inst.skipAutoCycle = period;
 }
 function launchInstallmentNow(i){
   const today = new Date();
@@ -1531,7 +1538,7 @@ function autoLaunchRecurring(){
     const startsFrom = f.autoLaunchFrom || comp;
     if(comp < startsFrom) return;
     const already = DB.movements.some(m=>m.fixedExpenseId===f.id && m.competencia===comp);
-    if(!already && todayDay >= Number(f.billingDay)){
+    if(!already && todayDay >= Math.min(Number(f.billingDay), lastDayThisMonth)){
       const day = Math.min(Number(f.billingDay), lastDayThisMonth);
       const date = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(day).padStart(2,'0')}`;
       DB.movements.push({
@@ -1543,7 +1550,9 @@ function autoLaunchRecurring(){
   });
 
   (DB.installments||[]).filter(i=>Number(i.remainingInstallments)>0).forEach(i=>{
-    if(installmentLaunchInfo(i).canLaunch){
+    const info = installmentLaunchInfo(i);
+    // se a pessoa excluiu a parcela deste ciclo, não relança sozinho (o botão manual continua disponível)
+    if(info.canLaunch && i.skipAutoCycle !== info.period){
       launchInstallmentNow(i);
       launched++;
     }
@@ -1825,7 +1834,7 @@ function renderStickyBar(){
   const t = cardTotals();
   const instT = installmentsTotals();
   const fixedT = fixedExpensesTotals();
-  const disponivelReal = saldoTotal + reserves.total - t.totalCurrent - t.totalNext - instT.monthlyCommitted - fixedT.monthlyTotal;
+  const disponivelReal = getDisponivelReal();
   document.getElementById('stickyBar').innerHTML = `
     <span class="sb-green">Saldo total: <b>${fmtBRL(saldoTotal)}</b></span>
     <span class="${disponivelReal<0?'':'sb-accent'}">Disponível real: <b style="${disponivelReal<0?'color:var(--red);':''}">${fmtBRL(disponivelReal)}</b></span>
@@ -1955,7 +1964,7 @@ function renderHeroStats(){
   const t = cardTotals();
   const instT = installmentsTotals();
   const fixedT = fixedExpensesTotals();
-  const disponivelReal = saldoTotal + reserves.total - t.totalCurrent - t.totalNext - instT.monthlyCommitted - fixedT.monthlyTotal;
+  const disponivelReal = getDisponivelReal();
 
   // escala adaptativa do velocímetro: de -metade do saldo até o saldo total (ou um mínimo razoável)
   const scaleMax = Math.max(saldoTotal, 1000);
@@ -2527,11 +2536,11 @@ function renderChartCat(){
   destroyChart('cat');
   let despesas;
   if(CAT_PERIOD === 'month'){
-    const movs = filteredMovements().length ? filteredMovements() : DB.movements;
-    despesas = movs.filter(m=>m.type==='despesa' && !m.isInvoicePayment);
+    const movs = filteredMovements();
+    despesas = movs.filter(isSpending);
   } else {
     const comps = last12Competencias().slice(-6);
-    despesas = DB.movements.filter(m=>m.type==='despesa' && !m.isInvoicePayment && comps.includes(m.competencia));
+    despesas = DB.movements.filter(m=>isSpending(m) && comps.includes(m.competencia));
   }
   const byCat = {};
   despesas.forEach(m=> byCat[m.category] = (byCat[m.category]||0) + Number(m.amount));
@@ -2695,7 +2704,7 @@ function showCategoryDrilldown(category){
   CURRENT_DRILLDOWN_CATEGORY = category;
   const el = document.getElementById('categoryDrilldown');
   if(!el) return;
-  const movs = filteredMovements().length ? filteredMovements() : DB.movements;
+  const movs = filteredMovements();
   const items = movs.filter(m=>m.type==='despesa' && m.category===category).sort((a,b)=>b.date.localeCompare(a.date));
   const total = items.reduce((s,m)=>s+Number(m.amount),0);
   el.innerHTML = `
@@ -2732,7 +2741,7 @@ function renderChartDaily(){
     const d = new Date(today.getFullYear(), today.getMonth(), today.getDate()-i);
     const dateStr = `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
     const total = DB.movements
-      .filter(m=>m.date===dateStr && m.type==='despesa' && !m.isInvoicePayment)
+      .filter(m=>m.date===dateStr && isSpending(m))
       .reduce((s,m)=>s+Number(m.amount),0);
     days.push({date:dateStr, day:d.getDate(), total});
   }
@@ -2806,7 +2815,7 @@ function computeAlerts(){
   const t = cardTotals();
   const instT = installmentsTotals();
   const fixedT = fixedExpensesTotals();
-  const disponivelReal = totalAccountBalances()+reserves.total - t.totalCurrent - t.totalNext - instT.monthlyCommitted - fixedT.monthlyTotal;
+  const disponivelReal = getDisponivelReal();
   if(disponivelReal < 0) alerts.push({level:'crit', title:'Saldo disponível real negativo', desc:`Faltam ${fmtBRL(Math.abs(disponivelReal))} para cobrir compromissos.`});
 
   instT.active.forEach(i=>{
@@ -2872,7 +2881,9 @@ function renderMovTable(){
   tbody.querySelectorAll('[data-edit-mov]').forEach(b=>b.addEventListener('click', ()=>openMovModal(b.dataset.editMov)));
   tbody.querySelectorAll('[data-del-mov]').forEach(b=>b.addEventListener('click', ()=>{
     if(confirm('Excluir esta movimentação?')){
+      const mov = DB.movements.find(m=>m.id===b.dataset.delMov);
       DB.movements = DB.movements.filter(m=>m.id!==b.dataset.delMov);
+      if(mov) restoreInstallmentAfterDelete(mov);
       saveDB(DB); renderAll(); showToast('Movimentação excluída.');
     }
   }));
@@ -4416,8 +4427,10 @@ async function init(){
     document.getElementById('loadingOverlay').innerHTML = `
       <div style="text-align:center; padding:20px;">
         <div style="font-size:15px; font-weight:700; margin-bottom:8px;">Não consegui carregar seus dados</div>
-        <div style="font-size:13px; color:var(--text-dim);">Verifique sua conexão e recarregue a página.</div>
+        <div style="font-size:13px; color:var(--text-dim);">Seus dados salvos não foram alterados. Verifique sua conexão e tente de novo.</div>
+        <button class="btn btn-primary" id="btnRetryLoad" style="margin-top:16px;">Tentar de novo</button>
       </div>`;
+    document.getElementById('btnRetryLoad').addEventListener('click', ()=>window.location.reload());
     return;
   }
   populateFilters();
